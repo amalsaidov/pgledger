@@ -23,9 +23,11 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 
 // PGStore is a Postgres-backed Store. It brings no driver of its own: construct
 // it with any *sql.DB wired to a Postgres driver (lib/pq, pgx/stdlib, ...).
-// PostTransaction runs in a single serialized database transaction and locks
-// the touched balance rows in a deterministic order, so concurrent transfers
-// are linearizable and cannot lose updates or breach the non-negative rule.
+// PostTransaction locks the touched balance rows with SELECT ... FOR UPDATE in a
+// deterministic (sorted) order within one database transaction. That pessimistic
+// locking serializes conflicting transfers by making them wait rather than abort,
+// so concurrent transfers are linearizable and cannot lose updates or breach the
+// non-negative rule, without the retry churn of SERIALIZABLE isolation.
 type PGStore struct {
 	db *sql.DB
 }
@@ -69,7 +71,10 @@ func (s *PGStore) CreateAccount(ctx context.Context, a Account) error {
 func (s *PGStore) PostTransaction(ctx context.Context, t Transaction) (TxResult, error) {
 	fp := fingerprint(t)
 
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	// READ COMMITTED (the default) is sufficient: correctness comes from the
+	// SELECT ... FOR UPDATE balance locks taken below, not from the isolation
+	// level, and it avoids spurious serialization-failure aborts under contention.
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return TxResult{}, err
 	}
@@ -170,10 +175,26 @@ func (s *PGStore) PostTransaction(ctx context.Context, t Transaction) (TxResult,
 		meta = b
 	}
 	var newID int64
-	if err := tx.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`INSERT INTO pgledger_transactions (idempotency_key, fingerprint, metadata)
-		 VALUES ($1, $2, $3) RETURNING id`,
-		t.IdempotencyKey, fp, meta).Scan(&newID); err != nil {
+		 VALUES ($1, $2, $3) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`,
+		t.IdempotencyKey, fp, meta).Scan(&newID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A concurrent transaction inserted this key first (ON CONFLICT DO
+		// NOTHING blocks until it commits). Treat as an idempotent replay.
+		var exID int64
+		var exFP string
+		if qerr := tx.QueryRowContext(ctx,
+			`SELECT id, fingerprint FROM pgledger_transactions WHERE idempotency_key = $1`,
+			t.IdempotencyKey).Scan(&exID, &exFP); qerr != nil {
+			return TxResult{}, qerr
+		}
+		if exFP != fp {
+			return TxResult{}, ErrKeyReused
+		}
+		return TxResult{ID: fmt.Sprintf("%d", exID), Applied: false}, nil
+	}
+	if err != nil {
 		return TxResult{}, err
 	}
 	for _, p := range t.Postings {
