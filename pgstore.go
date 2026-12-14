@@ -158,19 +158,22 @@ func (s *PGStore) PostTransaction(ctx context.Context, t Transaction) (TxResult,
 		}
 	}
 
-	// Persist: transaction row, postings, balance updates.
-	var metaJSON []byte
+	// Persist: transaction row, postings, balance updates. metadata is left as
+	// a nil interface (SQL NULL) when absent; an empty []byte would be sent as
+	// '' and rejected by the jsonb column.
+	var meta interface{}
 	if t.Metadata != nil {
-		metaJSON, err = json.Marshal(t.Metadata)
+		b, err := json.Marshal(t.Metadata)
 		if err != nil {
 			return TxResult{}, err
 		}
+		meta = b
 	}
 	var newID int64
 	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO pgledger_transactions (idempotency_key, fingerprint, metadata)
 		 VALUES ($1, $2, $3) RETURNING id`,
-		t.IdempotencyKey, fp, metaJSON).Scan(&newID); err != nil {
+		t.IdempotencyKey, fp, meta).Scan(&newID); err != nil {
 		return TxResult{}, err
 	}
 	for _, p := range t.Postings {
