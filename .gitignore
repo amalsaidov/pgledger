@@ -1,0 +1,14 @@
+# Binaries and build output
+*.exe
+*.out
+/dist/
+
+# Test and coverage artifacts
+*.test
+coverage.out
+coverage.html
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
