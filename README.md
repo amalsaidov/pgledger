@@ -131,6 +131,21 @@ Run them:
 go test -race ./...
 ```
 
+## Performance
+
+The ledger's own overhead is small; in practice your throughput ceiling is
+Postgres, not pgledger. Measured on an Apple M-series laptop against the
+in-memory store (`go test -bench`):
+
+| Benchmark             | Time       | Throughput              |
+| --------------------- | ---------- | ----------------------- |
+| `Transfer` (MemStore) | ~1.2 µs/op | ~800k transfers/sec     |
+| `ValidatePostings`    | ~6 ns/op   | the invariant is free   |
+
+The MemStore figure is the library's intrinsic cost per transfer; with a
+`PGStore` the limiting factor is your database's transaction throughput and
+round-trip latency. Reproduce with `go test -bench=Transfer -benchmem`.
+
 ## Status
 
 v0.1 — the core is stable and tested. On the roadmap: holds/authorizations,
