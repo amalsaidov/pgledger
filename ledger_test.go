@@ -202,6 +202,27 @@ func TestCurrencyMismatch(t *testing.T) {
 	}
 }
 
+func TestKeyReuseDistinguishesMetadata(t *testing.T) {
+	l := newTestLedger(t)
+	ctx := context.Background()
+
+	withMeta := func(key string, meta map[string]string) Transaction {
+		tx := balanced(key, "cash", "revenue", 100)
+		tx.Metadata = meta
+		return tx
+	}
+
+	// These two metadata maps are genuinely different but, under a delimiter-
+	// joined fingerprint, would collapse to the same string ("a=b;c=d;").
+	if _, err := l.Transfer(ctx, withMeta("meta", map[string]string{"a": "b", "c": "d"})); err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	_, err := l.Transfer(ctx, withMeta("meta", map[string]string{"a": "b;c=d"}))
+	if !errors.Is(err, ErrKeyReused) {
+		t.Fatalf("reused key with different metadata: want ErrKeyReused, got %v", err)
+	}
+}
+
 func TestAccountNotFound(t *testing.T) {
 	l := newTestLedger(t)
 	tx := balanced("x", "cash", "ghost", 100)
