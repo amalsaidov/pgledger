@@ -218,6 +218,28 @@ func TestDuplicateAccount(t *testing.T) {
 	}
 }
 
+func TestCreateAccountRejectsUnknownKind(t *testing.T) {
+	l := New(NewMemStore())
+	ctx := context.Background()
+	// Kind is a small enum (Asset..Expense). An out-of-range value is a caller
+	// bug, not a valid account: it must be rejected, not silently stored and
+	// then treated as credit-normal.
+	err := l.CreateAccount(ctx, Account{ID: "x", Currency: "USD", Kind: Kind(99)})
+	if !errors.Is(err, ErrInvalidKind) {
+		t.Fatalf("want ErrInvalidKind for out-of-range kind, got %v", err)
+	}
+	// The account must not have been created.
+	if _, err := l.Balance(ctx, "x"); !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("account should not exist after rejected create, got balance err %v", err)
+	}
+	// Every valid kind is still accepted.
+	for _, k := range []Kind{Asset, Liability, Equity, Revenue, Expense} {
+		if err := l.CreateAccount(ctx, Account{ID: "ok-" + k.String(), Currency: "USD", Kind: k}); err != nil {
+			t.Fatalf("valid kind %v rejected: %v", k, err)
+		}
+	}
+}
+
 func TestHistoryNewestFirst(t *testing.T) {
 	l := newTestLedger(t)
 	ctx := context.Background()
