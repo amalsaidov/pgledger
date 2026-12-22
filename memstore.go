@@ -95,15 +95,21 @@ func (m *MemStore) PostTransaction(ctx context.Context, tx Transaction) (TxResul
 		}
 	}
 
-	// Enforce non-negative balances on the projected new state.
+	// Enforce the projected new state: cumulative debit/credit totals must not
+	// overflow int64, and non-negative accounts must not go below zero. The
+	// overflow guard runs for every touched account (AllowNegative included),
+	// because a wraparound silently corrupts the stored balance.
 	for id := range union(deltaDebit, deltaCredit) {
 		acc := m.accounts[id]
-		if acc.AllowNegative {
-			continue
+		newD, err := addChecked(m.debits[id], deltaDebit[id])
+		if err != nil {
+			return TxResult{}, fmt.Errorf("%w: %s", err, id)
 		}
-		newD := m.debits[id] + deltaDebit[id]
-		newC := m.credits[id] + deltaCredit[id]
-		if normalBalance(acc.Kind, newD, newC) < 0 {
+		newC, err := addChecked(m.credits[id], deltaCredit[id])
+		if err != nil {
+			return TxResult{}, fmt.Errorf("%w: %s", err, id)
+		}
+		if !acc.AllowNegative && normalBalance(acc.Kind, newD, newC) < 0 {
 			return TxResult{}, fmt.Errorf("%w: %s", ErrInsufficientFunds, id)
 		}
 	}

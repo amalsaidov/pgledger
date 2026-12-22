@@ -3,6 +3,7 @@ package pgledger
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -188,6 +189,28 @@ func TestInsufficientFunds(t *testing.T) {
 	w, _ := l.Balance(ctx, "wallet")
 	if w.Amount != -10 {
 		t.Fatalf("wallet balance = %d, want -10", w.Amount)
+	}
+}
+
+func TestCumulativeBalanceOverflowRejected(t *testing.T) {
+	l := New(NewMemStore())
+	ctx := context.Background()
+	mustCreate(t, l, Account{ID: "a", Currency: "USD", Kind: Asset, AllowNegative: true})
+	mustCreate(t, l, Account{ID: "b", Currency: "USD", Kind: Asset, AllowNegative: true})
+
+	// Drive a's cumulative debits to the int64 ceiling with a first valid
+	// transfer, then push one more unit over it. Each transfer is individually
+	// valid; only the accumulated total overflows.
+	if _, err := l.Transfer(ctx, balanced("t1", "a", "b", math.MaxInt64)); err != nil {
+		t.Fatalf("t1: %v", err)
+	}
+	_, err := l.Transfer(ctx, balanced("t2", "a", "b", 1))
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("cumulative overflow: want ErrOverflow, got %v", err)
+	}
+	// The overflowing transfer must not have mutated the balance.
+	if bal, _ := l.Balance(ctx, "a"); bal.Amount != math.MaxInt64 {
+		t.Fatalf("balance corrupted by rejected transfer: %d", bal.Amount)
 	}
 }
 
