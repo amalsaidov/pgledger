@@ -3,6 +3,7 @@ package pgledger
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -235,5 +236,22 @@ func TestHistoryNewestFirst(t *testing.T) {
 	}
 	if hist[0].Amount != 30 || hist[2].Amount != 10 {
 		t.Fatalf("history not newest-first: %v", hist)
+	}
+}
+
+func TestHistoryLargeLimitDoesNotPanic(t *testing.T) {
+	l := newTestLedger(t)
+	ctx := context.Background()
+	if _, err := l.Transfer(ctx, balanced("h", "cash", "revenue", 10)); err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+	// A large (e.g. untrusted) pagination limit must not preallocate gigabytes
+	// or panic; the account has a single posting.
+	hist, err := l.History(ctx, "cash", math.MaxInt, 0)
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(hist) != 1 {
+		t.Fatalf("history len = %d, want 1", len(hist))
 	}
 }

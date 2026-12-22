@@ -152,8 +152,24 @@ func (m *MemStore) History(ctx context.Context, accountID string, limit, offset 
 	idx := make([]storedPosting, len(all))
 	copy(idx, all)
 	sort.Slice(idx, func(i, j int) bool { return idx[i].seq > idx[j].seq })
-	out := make([]Posting, 0, limit)
-	for i := offset; i < len(idx) && len(out) < limit; i++ {
+
+	start := offset
+	if start < 0 {
+		start = 0
+	}
+	// Preallocate at most what can actually be returned, never the raw limit:
+	// limit is often an untrusted pagination parameter, and make([]T, 0, limit)
+	// with a huge limit panics ("makeslice: cap out of range") or needlessly
+	// allocates gigabytes even when the account has only a handful of postings.
+	capHint := len(idx) - start
+	if capHint < 0 {
+		capHint = 0
+	}
+	if limit >= 0 && limit < capHint {
+		capHint = limit
+	}
+	out := make([]Posting, 0, capHint)
+	for i := start; i < len(idx) && len(out) < limit; i++ {
 		out = append(out, idx[i].posting)
 	}
 	return out, nil
