@@ -202,6 +202,43 @@ func TestCurrencyMismatch(t *testing.T) {
 	}
 }
 
+func TestRejectsSelfReferencingTransaction(t *testing.T) {
+	// A transaction that both debits and credits the same account is a no-op on
+	// that account's net balance and is almost always a caller error (e.g. a
+	// transfer sent from an account to itself). It must be rejected rather than
+	// recording two offsetting phantom postings.
+	ps := []Posting{
+		{AccountID: "cash", Amount: 100, Direction: Debit},
+		{AccountID: "cash", Amount: 100, Direction: Credit},
+	}
+	if err := ValidatePostings(ps); !errors.Is(err, ErrSelfReference) {
+		t.Fatalf("want ErrSelfReference for same account on both sides, got %v", err)
+	}
+
+	// It must also be rejected through Transfer, and must not be posted.
+	l := newTestLedger(t)
+	ctx := context.Background()
+	tx := Transaction{IdempotencyKey: "self", Postings: ps}
+	if _, err := l.Transfer(ctx, tx); !errors.Is(err, ErrSelfReference) {
+		t.Fatalf("Transfer: want ErrSelfReference, got %v", err)
+	}
+	h, _ := l.History(ctx, "cash", 100, 0)
+	if len(h) != 0 {
+		t.Fatalf("rejected self-transfer left %d postings behind", len(h))
+	}
+
+	// A legitimate multi-leg split that debits one account twice (same
+	// direction, no account on both sides) must still be accepted.
+	ok := []Posting{
+		{AccountID: "a", Amount: 70, Direction: Debit},
+		{AccountID: "a", Amount: 30, Direction: Debit},
+		{AccountID: "b", Amount: 100, Direction: Credit},
+	}
+	if err := ValidatePostings(ok); err != nil {
+		t.Fatalf("legitimate split rejected: %v", err)
+	}
+}
+
 func TestAccountNotFound(t *testing.T) {
 	l := newTestLedger(t)
 	tx := balanced("x", "cash", "ghost", 100)
