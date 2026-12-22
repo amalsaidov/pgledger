@@ -2,6 +2,7 @@ package pgledger
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -172,6 +173,14 @@ func union(a, b map[string]Money) map[string]struct{} {
 
 // fingerprint produces a stable identity for a transaction body so that a
 // reused idempotency key carrying a different body can be detected.
+//
+// The body is serialized as JSON rather than joined with delimiter characters.
+// Delimiter joining is ambiguous: because account IDs and metadata are arbitrary
+// caller-supplied strings, two genuinely different transactions could produce the
+// same joined string (e.g. metadata {"a":"b","c":"d"} and {"a":"b;c=d"} both
+// collapse to "a=b;c=d;"), which would make a reused key with a different body be
+// accepted as an idempotent replay instead of rejected with ErrKeyReused. JSON
+// quotes and escapes every field, so distinct bodies always serialize distinctly.
 func fingerprint(tx Transaction) string {
 	ps := make([]Posting, len(tx.Postings))
 	copy(ps, tx.Postings)
@@ -184,18 +193,17 @@ func fingerprint(tx Transaction) string {
 		}
 		return ps[i].Amount < ps[j].Amount
 	})
-	metaKeys := make([]string, 0, len(tx.Metadata))
-	for k := range tx.Metadata {
-		metaKeys = append(metaKeys, k)
+	// json.Marshal emits object keys in sorted order, so Metadata is canonical
+	// without extra work; the postings slice is sorted above.
+	payload := struct {
+		Postings []Posting
+		Metadata map[string]string
+	}{Postings: ps, Metadata: tx.Metadata}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		// The payload is composed only of strings, integers and a string map,
+		// none of which can fail to marshal; fall back defensively regardless.
+		return fmt.Sprintf("%#v", payload)
 	}
-	sort.Strings(metaKeys)
-	s := ""
-	for _, p := range ps {
-		s += fmt.Sprintf("%s|%d|%d;", p.AccountID, p.Direction, p.Amount)
-	}
-	s += "#"
-	for _, k := range metaKeys {
-		s += k + "=" + tx.Metadata[k] + ";"
-	}
-	return s
+	return string(b)
 }
