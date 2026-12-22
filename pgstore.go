@@ -150,15 +150,22 @@ func (s *PGStore) PostTransaction(ctx context.Context, t Transaction) (TxResult,
 		}
 	}
 
-	// Non-negative enforcement on the projected state.
+	// Enforce the projected state: cumulative totals must not overflow int64,
+	// and non-negative accounts must not go below zero. The overflow guard runs
+	// for every touched account so the behaviour matches MemStore and we reject
+	// with ErrOverflow rather than relying on Postgres' bigint-range error at
+	// UPDATE time.
 	for _, id := range ids {
 		st := state[id]
-		if st.allowNegative {
-			continue
+		newD, err := addChecked(st.debits, deltaDebit[id])
+		if err != nil {
+			return TxResult{}, fmt.Errorf("%w: %s", err, id)
 		}
-		newD := st.debits + deltaDebit[id]
-		newC := st.credits + deltaCredit[id]
-		if normalBalance(st.kind, newD, newC) < 0 {
+		newC, err := addChecked(st.credits, deltaCredit[id])
+		if err != nil {
+			return TxResult{}, fmt.Errorf("%w: %s", err, id)
+		}
+		if !st.allowNegative && normalBalance(st.kind, newD, newC) < 0 {
 			return TxResult{}, fmt.Errorf("%w: %s", ErrInsufficientFunds, id)
 		}
 	}
