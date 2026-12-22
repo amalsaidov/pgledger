@@ -33,6 +33,7 @@ var (
 	ErrDuplicateAccount  = errors.New("pgledger: account already exists")
 	ErrInsufficientFunds = errors.New("pgledger: posting would drive a non-negative account below zero")
 	ErrKeyReused         = errors.New("pgledger: idempotency key reused with a different transaction body")
+	ErrInvalidKind       = errors.New("pgledger: account kind is not a known Kind")
 )
 
 // Account is a ledger account. ID is caller-defined and unique. A Kind fixes
@@ -96,6 +97,9 @@ func (l *Ledger) CreateAccount(ctx context.Context, a Account) error {
 	}
 	if a.Currency == "" {
 		return errors.New("pgledger: account currency must not be empty")
+	}
+	if !a.Kind.valid() {
+		return ErrInvalidKind
 	}
 	return l.store.CreateAccount(ctx, a)
 }

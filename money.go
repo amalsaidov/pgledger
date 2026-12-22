@@ -68,3 +68,8 @@ func (k Kind) String() string {
 func (k Kind) debitNormal() bool {
 	return k == Asset || k == Expense
 }
+
+// valid reports whether k is one of the defined account kinds.
+func (k Kind) valid() bool {
+	return k <= Expense
+}
