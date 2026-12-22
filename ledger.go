@@ -33,6 +33,7 @@ var (
 	ErrDuplicateAccount  = errors.New("pgledger: account already exists")
 	ErrInsufficientFunds = errors.New("pgledger: posting would drive a non-negative account below zero")
 	ErrKeyReused         = errors.New("pgledger: idempotency key reused with a different transaction body")
+	ErrSelfReference     = errors.New("pgledger: an account may not be both debited and credited in one transaction")
 )
 
 // Account is a ledger account. ID is caller-defined and unique. A Kind fixes
@@ -139,6 +140,13 @@ func ValidatePostings(ps []Posting) error {
 	}
 	var debits, credits Money
 	var sawDebit, sawCredit bool
+	// sides tracks which directions each account appears on, so an account that
+	// is both debited and credited in the same transaction can be rejected.
+	const (
+		sideDebit  uint8 = 1 << iota // 1
+		sideCredit                   // 2
+	)
+	sides := make(map[string]uint8, len(ps))
 	for _, p := range ps {
 		if p.Amount <= 0 {
 			return ErrNonPositiveAmount
@@ -151,6 +159,7 @@ func ValidatePostings(ps []Posting) error {
 			}
 			debits = sum
 			sawDebit = true
+			sides[p.AccountID] |= sideDebit
 		case Credit:
 			sum, err := addChecked(credits, p.Amount)
 			if err != nil {
@@ -158,8 +167,12 @@ func ValidatePostings(ps []Posting) error {
 			}
 			credits = sum
 			sawCredit = true
+			sides[p.AccountID] |= sideCredit
 		default:
 			return ErrBadDirection
+		}
+		if sides[p.AccountID] == sideDebit|sideCredit {
+			return ErrSelfReference
 		}
 	}
 	if !sawDebit || !sawCredit {
